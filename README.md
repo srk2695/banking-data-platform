@@ -17,7 +17,8 @@ Reporting amounts are kept per currency (AED, USD, EUR) and never added across c
 - `src/bronze_to_silver.py`: PySpark silver layer
 - `src/silver_to_gold.py`: PySpark gold layer
 - `sql/`: the same layers in PostgreSQL SQL (quality checks, silver, gold)
-- `notebooks/`: Colab notebook used to develop and validate the silver logic
+- `notebooks/bronze_to_silver_pyspark.ipynb`: Colab notebook used to develop and validate the silver logic
+- `notebooks/pipeline_check.ipynb`: runs the full pipeline on Colab, then reconciles layers (silver = fact rows, no duplicate keys, no orphans)
 - `docs/`: diagrams
 
 ## How to run (PySpark)
