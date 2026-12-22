@@ -95,8 +95,14 @@ def main():
         "daily_txn_summary": daily_txn_summary,
         "customer_summary": customer_summary,
     }
+        # Only the fact table is partitioned. Dimensions and summaries are small.
+    partition_cols = {"fact_transactions": ["txn_date"]}
+
     for name, df in outputs.items():
-        df.write.mode("overwrite").parquet(str(GOLD / name))
+        writer = df.write.mode("overwrite")
+        if name in partition_cols:
+            writer = writer.partitionBy(*partition_cols[name])
+        writer.parquet(str(GOLD / name))
         print(f"{name:20s}{df.count():>8,} rows")
 
     spark.stop()
