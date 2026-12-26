@@ -6,6 +6,7 @@ Usage (from the project root, venv active):
     python src\generate_data.py
     python src\generate_data.py --customers 5000 --transactions 100000
     python src\generate_data.py --clean      # no deliberate data-quality issues
+    python src\generate_data.py --plant-fraud   # add known fraud + data/truth/fraud_truth.csv
 """
 import argparse
 from datetime import date, timedelta
@@ -17,6 +18,7 @@ from faker import Faker
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "data" / "bronze"
+TRUTH_DIR = ROOT / "data" / "truth"   # ground truth for planted fraud (not part of the pipeline)
 
 SEGMENTS = ["RETAIL", "PREMIUM", "SME", "PRIVATE"]
 ACCOUNT_TYPES = ["SAVINGS", "CHECKING", "CREDIT_CARD", "LOAN"]
@@ -123,12 +125,82 @@ def inject_dirty_data(customers, accounts, transactions):
     return customers, accounts, transactions
 
 
+def plant_fraud(rng, accounts, transactions, start_id):
+    """Append known fraud patterns. Returns (transactions, truth).
+
+    Each pattern uses its own accounts, so every planted row belongs to one pattern:
+      VELOCITY_BURST  15 accounts, 6-10 payments within 10 minutes
+      AMOUNT_SPIKE    15 accounts, one very large payment after their normal history
+      STRUCTURING     10 accounts, 4 deposits of 9,000-9,990 within 3 days
+    """
+    currency_of = accounts.set_index("account_id")["currency"]
+    txn_ts = pd.to_datetime(transactions["txn_timestamp"])
+    end = txn_ts.max()
+
+    # Only accounts with plenty of completed history, and never the orphan account ID
+    done = transactions[transactions["status"].str.upper() == "COMPLETED"]
+    counts = done["account_id"].value_counts()
+    candidates = counts[(counts >= 8) & counts.index.isin(accounts["account_id"])].index.to_numpy()
+    chosen = rng.choice(candidates, size=40, replace=False)
+    burst_accs, spike_accs, struct_accs = chosen[:15], chosen[15:30], chosen[30:]
+
+    rows, truth = [], []
+    next_id = start_id
+
+    def add(account_id, ts, amount, txn_type, pattern):
+        nonlocal next_id
+        tid = f"T{next_id:09d}"
+        next_id += 1
+        rows.append({
+            "transaction_id": tid,
+            "account_id": account_id,
+            "txn_timestamp": ts,
+            "txn_type": txn_type,
+            "amount": amount,
+            "currency": currency_of[account_id],
+            "merchant_category": None,
+            "channel": "ONLINE",
+            "status": "COMPLETED",
+        })
+        truth.append({"transaction_id": tid, "account_id": account_id,
+                      "txn_timestamp": ts, "pattern": pattern})
+
+    # Pattern 1: velocity bursts (many payments in a few minutes)
+    for acc in burst_accs:
+        burst_size = int(rng.integers(6, 11))               # 6 to 10 transactions
+        start = end - pd.Timedelta(days=int(rng.integers(5, 300)))
+        for k in range(burst_size):
+            ts = start + pd.Timedelta(seconds=int(rng.integers(0, 600)))   # inside 10 minutes
+            amount = round(float(rng.lognormal(4.5, 1.1)), 2)
+            add(acc, ts, amount, "PAYMENT", "VELOCITY_BURST")
+
+    # Pattern 2: amount spike (one huge payment just after the account's normal history)
+    for acc in spike_accs:
+        last = txn_ts[transactions["account_id"] == acc].max()
+        ts = min(last + pd.Timedelta(hours=1), end)
+        amount = round(float(rng.uniform(8000, 20000)), 2)
+        add(acc, ts, amount, "PAYMENT", "AMOUNT_SPIKE")
+
+    # Pattern 3: structuring (several deposits just under a 10,000 reporting limit)
+    for acc in struct_accs:
+        start = end - pd.Timedelta(days=int(rng.integers(5, 300)))
+        for k in range(4):
+            ts = start + pd.Timedelta(hours=int(rng.integers(0, 72)))      # inside 3 days
+            amount = round(float(rng.uniform(9000, 9990)), 2)
+            add(acc, ts, amount, "DEPOSIT", "STRUCTURING")
+
+    planted = pd.DataFrame(rows)
+    return pd.concat([transactions, planted], ignore_index=True), pd.DataFrame(truth)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate synthetic banking data.")
     parser.add_argument("--customers", type=int, default=1000)
     parser.add_argument("--transactions", type=int, default=20000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--clean", action="store_true", help="skip injecting data-quality issues")
+    parser.add_argument("--plant-fraud", action="store_true",
+                        help="append known fraud patterns and write data/truth/fraud_truth.csv")
     args = parser.parse_args()
 
     Faker.seed(args.seed)
@@ -142,15 +214,28 @@ def main():
     if not args.clean:
         customers, accounts, transactions = inject_dirty_data(customers, accounts, transactions)
 
+    truth = None
+    if args.plant_fraud:
+        # separate random generator, so the existing seeded data does not change
+        transactions, truth = plant_fraud(
+            np.random.default_rng(args.seed + 1), accounts, transactions,
+            start_id=args.transactions + 1,
+        )
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     customers.to_csv(OUT_DIR / "customers.csv", index=False)
     accounts.to_csv(OUT_DIR / "accounts.csv", index=False)
     transactions.to_csv(OUT_DIR / "transactions.csv", index=False)
+    if truth is not None:
+        TRUTH_DIR.mkdir(parents=True, exist_ok=True)
+        truth.to_csv(TRUTH_DIR / "fraud_truth.csv", index=False)
 
     print(f"Wrote to {OUT_DIR}")
     print(f"  customers.csv     {len(customers):>8,} rows")
     print(f"  accounts.csv      {len(accounts):>8,} rows")
     print(f"  transactions.csv  {len(transactions):>8,} rows")
+    if truth is not None:
+        print(f"  fraud_truth.csv   {len(truth):>8,} planted rows ({TRUTH_DIR})")
     if args.clean:
         print("Data is clean (no injected issues).")
     else:
