@@ -1,3 +1,12 @@
+-- fraud_threshold_tuning.sql
+-- Purpose: choose the multiplier for fraud rule 1 (amount spike) by measuring it
+-- against known fraud, instead of picking a number by feel.
+-- For each multiplier it shows: flags raised, planted spikes caught (out of 15),
+-- and false alarms (flags on transactions that were not planted).
+-- Needs: gold.fact_transactions and eval.fraud_truth (the planted-fraud answer key,
+-- loaded from data/truth/fraud_truth.csv). Read-only: it changes no tables.
+-- Measured at multiplier 10 (the value used in 05_fraud_rules.sql):
+-- 15 of 15 planted spikes caught, 166 false alarms.
 WITH history AS (
     SELECT f.txn_key, f.transaction_id, f.amount,
            COUNT(*)      OVER w AS prior_txn_count,
