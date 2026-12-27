@@ -34,5 +34,23 @@ FROM history
 WHERE prior_txn_count >= 3
   AND amount > 10 * prior_avg_amount;
 
+-- Rule 2: velocity
+-- Flag a completed transaction when its account has 3 or more completed
+-- transactions in the hour up to and including it. Threshold chosen from the
+-- test data: normal accounts reach at most 2 in an hour, the planted bursts go higher.
+INSERT INTO gold.fraud_flags (txn_key, transaction_id, account_key, rule_name, reason)
+WITH recent AS (
+    SELECT txn_key, transaction_id, account_key,
+           COUNT(*) OVER (PARTITION BY account_key
+                          ORDER BY txn_timestamp
+                          RANGE BETWEEN INTERVAL '1 hour' PRECEDING AND CURRENT ROW
+                         ) AS txns_in_last_hour
+    FROM gold.fact_transactions
+    WHERE status = 'COMPLETED'
+)
+SELECT txn_key, transaction_id, account_key, 'VELOCITY',
+       txns_in_last_hour || ' completed transactions in the last hour'
+FROM recent
+WHERE txns_in_last_hour >= 3;
 -- Check
 SELECT rule_name, COUNT(*) FROM gold.fraud_flags GROUP BY rule_name;
