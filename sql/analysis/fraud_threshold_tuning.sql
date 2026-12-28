@@ -5,8 +5,14 @@
 -- and false alarms (flags on transactions that were not planted).
 -- Needs: gold.fact_transactions and eval.fraud_truth (the planted-fraud answer key,
 -- loaded from data/truth/fraud_truth.csv). Read-only: it changes no tables.
--- Measured at multiplier 10 (the value used in 05_fraud_rules.sql):
--- 15 of 15 planted spikes caught, 166 false alarms.
+-- Results (flags / planted spikes caught of 15 / false alarms):
+--   3x: 1,351 / 15 / 1,297
+--   5x:   654 / 15 /   616
+--  10x:   194 / 15 /   166   <- currently used in 05_fraud_rules.sql
+--  20x:    63 / 15 /    38
+--  50x:    24 / 13 /     5
+-- Flags also include other planted fraud (structuring, bursts) hit by accident.
+-- Caveat: planted spikes are very large, so this favours high multipliers.
 WITH history AS (
     SELECT f.txn_key, f.transaction_id, f.amount,
            COUNT(*)      OVER w AS prior_txn_count,
