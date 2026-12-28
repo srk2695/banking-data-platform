@@ -15,8 +15,10 @@ CREATE TABLE gold.fraud_flags (
 );
 
 -- Rule 1: amount spike
--- Flag a completed transaction whose amount is more than 10x the average of the
+-- Flag a completed transaction whose amount is more than 20x the average of the
 -- same account's earlier completed transactions (needs at least 3 earlier ones).
+-- Multiplier 20 chosen by testing 3, 5, 10, 20, 50 against known fraud: see
+-- sql/analysis/fraud_threshold_tuning.sql (20x caught 15 of 15 spikes with 38 false alarms).
 INSERT INTO gold.fraud_flags (txn_key, transaction_id, account_key, rule_name, reason)
 WITH history AS (
     SELECT txn_key, transaction_id, account_key, amount,
@@ -33,7 +35,7 @@ SELECT txn_key, transaction_id, account_key, 'AMOUNT_SPIKE',
        || 'x the account average of ' || ROUND(prior_avg_amount, 2)
 FROM history
 WHERE prior_txn_count >= 3
-  AND amount > 10 * prior_avg_amount;
+  AND amount > 20 * prior_avg_amount;
 
 -- Rule 2: velocity
 -- Flag a completed transaction when its account has 3 or more completed
