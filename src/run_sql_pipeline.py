@@ -10,6 +10,31 @@ import psycopg2
 
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
 STEPS = ["03_silver_layer.sql", "04_gold_layer.sql", "05_fraud_rules.sql"]
+# Each test is a query that counts BAD rows. A test passes when the count is 0.
+TESTS = [
+    ("dim_customer: customer_id is unique",
+     "SELECT COUNT(*) - COUNT(DISTINCT customer_id) FROM gold.dim_customer"),
+    ("dim_account: account_id is unique",
+     "SELECT COUNT(*) - COUNT(DISTINCT account_id) FROM gold.dim_account"),
+    ("fact_transactions: transaction_id is unique",
+     "SELECT COUNT(*) - COUNT(DISTINCT transaction_id) FROM gold.fact_transactions"),
+    ("fact_transactions: keys, timestamp and amount are not null",
+     "SELECT COUNT(*) FROM gold.fact_transactions WHERE txn_key IS NULL OR transaction_id IS NULL "
+     "OR account_key IS NULL OR customer_key IS NULL OR txn_timestamp IS NULL OR amount IS NULL"),
+    ("fact_transactions: every account_key exists in dim_account",
+     "SELECT COUNT(*) FROM gold.fact_transactions f "
+     "LEFT JOIN gold.dim_account a ON a.account_key = f.account_key WHERE a.account_key IS NULL"),
+    ("fact_transactions: every customer_key exists in dim_customer",
+     "SELECT COUNT(*) FROM gold.fact_transactions f "
+     "LEFT JOIN gold.dim_customer c ON c.customer_key = f.customer_key WHERE c.customer_key IS NULL"),
+    ("fact_transactions: amount is not negative",
+     "SELECT COUNT(*) FROM gold.fact_transactions WHERE amount < 0"),
+    ("fact_transactions: currency is AED, USD or EUR",
+     "SELECT COUNT(*) FROM gold.fact_transactions WHERE currency IS NULL OR currency NOT IN ('AED', 'USD', 'EUR')"),
+    ("fraud_flags: every flag points to a real transaction",
+     "SELECT COUNT(*) FROM gold.fraud_flags ff "
+     "LEFT JOIN gold.fact_transactions f ON f.txn_key = ff.txn_key WHERE f.txn_key IS NULL"),
+]
 
 
 def connect():
@@ -33,6 +58,10 @@ def check(ok, message):
         raise RuntimeError("CHECK FAILED: " + message)
     print("check ok:", message)
 
+def run_tests(cur):
+    for name, query in TESTS:
+        bad = count(cur, query)
+        check(bad == 0, f"{name} ({bad} bad rows)")
 
 def main():
     conn = connect()
@@ -50,6 +79,7 @@ def main():
 
             check(silver + rejected == bronze_ids, "silver + rejected = unique bronze ids")
             check(gold_fact == silver, "gold fact rows = silver rows")
+            run_tests(cur)
 
             cur.execute("SELECT rule_name, COUNT(*) FROM gold.fraud_flags GROUP BY rule_name ORDER BY rule_name")
             for rule, n in cur.fetchall():
