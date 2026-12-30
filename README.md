@@ -1,6 +1,6 @@
 # Banking Data Platform
 
-End-to-end data engineering project on synthetic banking data, built with a medallion architecture (bronze, silver, gold). The same pipeline is implemented twice: in SQL on PostgreSQL, and in PySpark. Fraud rules in SQL are measured against known, planted fraud.
+End-to-end data engineering project on synthetic banking data, built with a medallion architecture (bronze, silver, gold). The same pipeline is implemented twice: in SQL on PostgreSQL, and in PySpark. Fraud rules in SQL are measured against known, planted fraud, and the PostgreSQL pipeline runs under Airflow.
 
 ## Architecture
 - **Bronze:** raw synthetic customers, accounts and transactions, with deliberate quality issues (nulls, duplicates, negative amounts, inconsistent casing, orphan account IDs)
@@ -16,8 +16,9 @@ Reporting amounts are kept per currency (AED, USD, EUR) and never added across c
 - `src/generate_data.py`: generates the bronze CSVs (`--plant-fraud` adds known fraud and writes an answer key)
 - `src/bronze_to_silver.py`: PySpark silver layer
 - `src/silver_to_gold.py`: PySpark gold layer
-- `src/run_sql_pipeline.py`: rebuilds the PostgreSQL silver, gold and fraud layers in one transaction and checks the row counts
+- `src/run_sql_pipeline.py`: rebuilds the PostgreSQL silver, gold and fraud layers in one transaction, then runs reconciliation checks and data tests
 - `sql/`: the same layers in PostgreSQL SQL (quality checks, silver, gold, fraud rules); `sql/analysis/` holds the threshold test for the amount-spike rule
+- `airflow/`: `docker-compose.yaml` for a local Airflow, and `dags/bank_sql_pipeline.py`, the DAG that runs the SQL rebuild
 - `notebooks/bronze_to_silver_pyspark.ipynb`: Colab notebook used to develop and validate the silver logic
 - `notebooks/pipeline_check.ipynb`: runs the full pipeline on Colab, then reconciles layers (silver = fact rows, no duplicate keys, no orphans)
 - `docs/`: star schema diagram and `fraud_rules.md`
@@ -45,7 +46,22 @@ Output is written to `data/bronze`, `data/silver` and `data/gold`.
    ```
 4. Run `pip install psycopg2-binary`, then `python src/run_sql_pipeline.py`.
 
-The runner executes `sql/03_silver_layer.sql`, `sql/04_gold_layer.sql` and `sql/05_fraud_rules.sql` in order, inside one transaction: if any step or check fails, nothing changes. It checks that silver rows + rejected rows = unique bronze ids and that gold fact rows = silver rows, then prints the fraud flag counts. It is safe to run twice: the counts stay the same.
+The runner executes `sql/03_silver_layer.sql`, `sql/04_gold_layer.sql` and `sql/05_fraud_rules.sql` in order, inside one transaction: if any step or check fails, nothing changes. It checks that silver rows + rejected rows = unique bronze ids and that gold fact rows = silver rows, runs nine data tests (unique keys, no nulls in key columns, no orphan keys, no negative amounts, valid currencies, every fraud flag points to a real transaction), then prints the fraud flag counts. It is safe to run twice: the counts stay the same.
+
+## Orchestration (Airflow)
+The DAG `bank_sql_pipeline` (`airflow/dags/bank_sql_pipeline.py`) runs daily and has two tasks:
+1. `check_bronze`: fails if `bronze.transactions` is empty
+2. `rebuild_and_test`: runs `src/run_sql_pipeline.py`
+
+Each task is retried twice, one minute apart. The rebuild stays a single transaction, so Airflow adds the schedule, retries and run history without losing the all-or-nothing behaviour.
+
+Run it locally with Docker (with the `PG*` variables from above set in the same terminal):
+```
+cd airflow
+docker compose up -d
+docker compose logs airflow | grep -i password
+```
+Open http://localhost:8080, log in with the generated admin password, and trigger `bank_sql_pipeline`. The container reaches the PostgreSQL on your computer through `host.docker.internal`. Stop it with `docker compose stop`.
 
 ## Data quality rules (silver)
 - Duplicate IDs removed
@@ -64,17 +80,4 @@ Natural synthetic data has almost no fraud, so known fraud is planted and each r
 | Rule | Flags | Planted cases caught | False alarms |
 |---|---|---|---|
 | AMOUNT_SPIKE (20x) | 63 | 15 of 15 spikes | 38 |
-| VELOCITY (3 per hour) | 90 | 15 of 15 bursts | 0 |
-
-Thresholds, the multiplier test and limitations are in [docs/fraud_rules.md](docs/fraud_rules.md).
-
-## Cloud mapping
-| This project | Production equivalent |
-|---|---|
-| Local CSV / Parquet folders | Data lake (S3, ADLS) with Parquet or Delta |
-| PySpark scripts | Databricks jobs, AWS EMR / Glue |
-| PostgreSQL | Cloud warehouse (Synapse, Redshift, Snowflake) |
-| Airflow (planned) | Managed Airflow, Azure Data Factory |
-
-## Roadmap
-Data tests, Airflow orchestration, Power BI dashboard on the gold layer.
+|
