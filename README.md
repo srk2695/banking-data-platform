@@ -99,4 +99,24 @@ Natural synthetic data has almost no fraud, so known fraud is planted and each r
 | Rule | Flags | Planted cases caught | False alarms |
 |---|---|---|---|
 | AMOUNT_SPIKE (20x) | 63 | 15 of 15 spikes | 38 |
-|
+|| VELOCITY (3 per hour) | 90 | 15 of 15 bursts | 0 |
+
+Thresholds, the multiplier test and limitations are in [docs/fraud_rules.md](docs/fraud_rules.md).
+
+## Design decisions and trade-offs
+- **One transaction for the rebuild.** `run_sql_pipeline.py` runs the silver, gold and fraud scripts and the data tests in a single transaction. If any step or test fails, Postgres rolls everything back and the last good tables stay. I checked this by breaking a test on purpose: the run failed and the flag timestamps did not change.
+- **Planted fraud with an answer key.** The natural synthetic data never has more than 3 transactions per account in 24 hours, so a velocity rule would flag nothing, and without known cases I could not say whether a rule is right. `--plant-fraud` adds 175 known cases and writes an answer key, so each rule is measured by cases caught and false alarms.
+- **Spike multiplier of 20.** I tested 3, 5, 10, 20 and 50 against the answer key. Up to 20 all 15 planted spikes are caught while false alarms fall from 1,297 to 38. At 50 two spikes are missed. The planted spikes are very large, so this favours high multipliers and should be re-checked on larger or real data.
+- **One Airflow task for the rebuild.** Separate tasks are separate connections and cannot share a transaction, so splitting the runner would lose the all-or-nothing rollback. Airflow adds the schedule, retries and run history. A separate `check_bronze` task stops the run early if the input is empty.
+- **Full rebuild, not incremental.** Each run drops and recreates silver, gold and the flags. That is simple and safe at about 20,000 rows, but it would not scale. An incremental load with `MERGE` is on the roadmap.
+
+## Cloud mapping
+| This project | Production equivalent |
+|---|---|
+| Local CSV / Parquet folders | Data lake (S3, ADLS) with Parquet or Delta |
+| PySpark scripts | Databricks jobs, AWS EMR / Glue |
+| PostgreSQL | Cloud warehouse (Synapse, Redshift, Snowflake) |
+| Airflow in Docker | Managed Airflow (MWAA, Cloud Composer), Azure Data Factory |
+
+## Roadmap
+Power BI dashboard on the gold layer, incremental loads with MERGE, Delta Lake tables, automated tests in GitHub Actions.
