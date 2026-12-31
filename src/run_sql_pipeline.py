@@ -92,6 +92,9 @@ def main():
             cur.execute("SELECT rule_name, COUNT(*) FROM gold.fraud_flags GROUP BY rule_name ORDER BY rule_name")
             for rule, n in cur.fetchall():
                 log.info("fraud flags %s: %s", rule, n)
+    except Exception:
+        log.error("pipeline failed: all changes rolled back")
+        raise
     finally:
         conn.close()
 
