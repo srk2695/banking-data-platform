@@ -4,9 +4,16 @@ Usage: python src/run_sql_pipeline.py
 Needs PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSWORD in the environment.
 All steps run in ONE transaction: if any step or check fails, nothing changes.
 """
+import logging
 from pathlib import Path
 
 import psycopg2
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+log = logging.getLogger("run_sql_pipeline")
 
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
 STEPS = ["03_silver_layer.sql", "04_gold_layer.sql", "05_fraud_rules.sql"]
@@ -50,13 +57,13 @@ def count(cur, query):
 def run_file(cur, name):
     sql = (SQL_DIR / name).read_text(encoding="utf-8-sig")
     cur.execute(sql)
-    print(f"ran {name}")
+    log.info("ran %s", name)
 
 
 def check(ok, message):
     if not ok:
         raise RuntimeError("CHECK FAILED: " + message)
-    print("check ok:", message)
+    log.info("check ok: %s", message)
 
 def run_tests(cur):
     for name, query in TESTS:
@@ -75,15 +82,16 @@ def main():
             silver = count(cur, "SELECT COUNT(*) FROM silver.transactions")
             rejected = count(cur, "SELECT COUNT(*) FROM silver.transactions_rejected")
             gold_fact = count(cur, "SELECT COUNT(*) FROM gold.fact_transactions")
-            print(f"bronze unique ids {bronze_ids}, silver {silver}, rejected {rejected}, gold fact {gold_fact}")
-
+            log.info("bronze unique ids %s, silver %s, rejected %s, gold fact %s",
+                     bronze_ids, silver, rejected, gold_fact)
+            
             check(silver + rejected == bronze_ids, "silver + rejected = unique bronze ids")
             check(gold_fact == silver, "gold fact rows = silver rows")
             run_tests(cur)
 
             cur.execute("SELECT rule_name, COUNT(*) FROM gold.fraud_flags GROUP BY rule_name ORDER BY rule_name")
             for rule, n in cur.fetchall():
-                print(f"fraud flags {rule}: {n}")
+                log.info("fraud flags %s: %s", rule, n)
     finally:
         conn.close()
 
