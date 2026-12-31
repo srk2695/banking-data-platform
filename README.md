@@ -7,8 +7,27 @@ End-to-end data engineering project on synthetic banking data, built with a meda
 - **Silver:** cleaned data: duplicates removed, text standardised, types cast. Invalid rows go to `transactions_rejected` with a reason instead of being deleted
 - **Gold:** star schema (`dim_customer`, `dim_account`, `fact_transactions`) plus reporting tables (`daily_txn_summary`, `customer_summary`) and `fraud_flags`
 
+### Pipeline overview
+
+```mermaid
+flowchart TD
+    GEN["generate_data.py (--plant-fraud)"] --> CSV["Bronze CSV files"]
+    GEN --> KEY["fraud_truth.csv (answer key)"]
+    CSV -->|import| BRZ[("bronze (Postgres)")]
+    KEY -->|import| EVAL[("eval.fraud_truth")]
+    BRZ --> SIL
+    subgraph RUN["run_sql_pipeline.py: one transaction, with data tests"]
+        SIL[("silver + rejected")] --> GOLD[("gold star schema")] --> FRD[("gold.fraud_flags")]
+    end
+    AF["Airflow DAG: check_bronze, then rebuild_and_test"] --> RUN
+    FRD -.->|measured against| EVAL
+    CSV -.-> SPK["PySpark scripts on Colab: bronze to silver to gold Parquet"]
+```
+
 ## Star schema
 ![Star schema](docs/star_schema.png)
+
+
 
 Reporting amounts are kept per currency (AED, USD, EUR) and never added across currencies.
 
