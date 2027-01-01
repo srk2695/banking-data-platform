@@ -1,5 +1,7 @@
 # Banking Data Platform
 
+[![CI](https://github.com/srk2695/banking-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/srk2695/banking-data-platform/actions/workflows/ci.yml)
+
 End-to-end data engineering project on synthetic banking data, built with a medallion architecture (bronze, silver, gold). The same pipeline is implemented twice: in SQL on PostgreSQL, and in PySpark. Fraud rules in SQL are measured against known, planted fraud, and the PostgreSQL pipeline runs under Airflow.
 
 ## Architecture
