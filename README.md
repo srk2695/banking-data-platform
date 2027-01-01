@@ -37,6 +37,7 @@ Reporting amounts are kept per currency (AED, USD, EUR) and never added across c
 - `src/generate_data.py`: generates the bronze CSVs (`--plant-fraud` adds known fraud and writes an answer key)
 - `src/bronze_to_silver.py`: PySpark silver layer
 - `src/silver_to_gold.py`: PySpark gold layer
+- `src/load_bronze.py`: creates the bronze tables (`sql/01_bronze_schema.sql`) and bulk-loads the CSVs and the fraud answer key with `COPY`, in one transaction
 - `src/run_sql_pipeline.py`: rebuilds the PostgreSQL silver, gold and fraud layers in one transaction, then runs reconciliation checks and data tests
 - `sql/`: the same layers in PostgreSQL SQL (quality checks, silver, gold, fraud rules); `sql/analysis/` holds the threshold test for the amount-spike rule
 - `airflow/`: `docker-compose.yaml` for a local Airflow, and `dags/bank_sql_pipeline.py`, the DAG that runs the SQL rebuild
@@ -58,16 +59,20 @@ Output is written to `data/bronze`, `data/silver` and `data/gold`.
 
 ## How to run (PostgreSQL)
 1. Run `python src/generate_data.py --plant-fraud`. The flag adds 175 known fraud cases and writes an answer key to `data/truth/fraud_truth.csv`; leave it out for plain data.
-2. Load the CSVs from `data/bronze` into schema `bronze` in a database, and the answer key into table `eval.fraud_truth`.
+2. Create an empty database (for example `bank_dw`). The next two commands create the bronze tables and load the CSVs and the answer key, so that database is emptied and reloaded.
 3. Set the login in your terminal (nothing secret is stored in the repo):
    ```
    export PGHOST=localhost PGPORT=5432 PGDATABASE=bank_dw PGUSER=postgres
    read -s PGPASSWORD
    export PGPASSWORD
    ```
-4. Run `pip install psycopg2-binary`, then `python src/run_sql_pipeline.py`.
+4. Run `pip install -r requirements.txt`, then `python src/load_bronze.py` to create and load the bronze tables.
+5. Run `python src/run_sql_pipeline.py` to build silver, gold and the fraud flags.
 
 The runner executes `sql/03_silver_layer.sql`, `sql/04_gold_layer.sql` and `sql/05_fraud_rules.sql` in order, inside one transaction: if any step or check fails, nothing changes. It checks that silver rows + rejected rows = unique bronze ids and that gold fact rows = silver rows, runs nine data tests (unique keys, no nulls in key columns, no orphan keys, no negative amounts, valid currencies, every fraud flag points to a real transaction), then prints the fraud flag counts. It is safe to run twice: the counts stay the same.
+
+## Continuous integration
+On every push, GitHub Actions starts an empty PostgreSQL 16, generates the data with planted fraud, loads bronze and runs the full pipeline with its reconciliation checks and nine data tests (`.github/workflows/ci.yml`). The build is green only if every check passes. The test database lives only inside the CI run, so no password is stored in the repository.
 
 ## Orchestration (Airflow)
 The DAG `bank_sql_pipeline` (`airflow/dags/bank_sql_pipeline.py`) runs daily and has two tasks:
@@ -121,4 +126,4 @@ Thresholds, the multiplier test and limitations are in [docs/fraud_rules.md](doc
 | Airflow in Docker | Managed Airflow (MWAA, Cloud Composer), Azure Data Factory |
 
 ## Roadmap
-Power BI dashboard on the gold layer, incremental loads with MERGE, Delta Lake tables, automated tests in GitHub Actions.
+Power BI dashboard on the gold layer, incremental loads with MERGE, Delta Lake tables, a failure alert on the Airflow DAG.
