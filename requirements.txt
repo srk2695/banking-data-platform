@@ -1,0 +1,4 @@
+numpy==2.5.4
+pandas==3.0.6
+Faker==40.83.0
+psycopg2-binary==2.9.13
