@@ -69,10 +69,10 @@ Output is written to `data/bronze`, `data/silver` and `data/gold`.
 4. Run `pip install -r requirements.txt`, then `python src/load_bronze.py` to create and load the bronze tables.
 5. Run `python src/run_sql_pipeline.py` to build silver, gold and the fraud flags.
 
-The runner executes `sql/03_silver_layer.sql`, `sql/04_gold_layer.sql` and `sql/05_fraud_rules.sql` in order, inside one transaction: if any step or check fails, nothing changes. It checks that silver rows + rejected rows = unique bronze ids and that gold fact rows = silver rows, runs nine data tests (unique keys, no nulls in key columns, no orphan keys, no negative amounts, valid currencies, every fraud flag points to a real transaction), then prints the fraud flag counts. It is safe to run twice: the counts stay the same.
+The runner executes `sql/03_silver_layer.sql`, `sql/04_gold_layer.sql` and `sql/05_fraud_rules.sql` in order, inside one transaction: if any step or check fails, nothing changes. It checks that silver rows + rejected rows = unique bronze ids and that gold fact rows = silver rows, runs eleven data tests (unique keys, no nulls in key columns, no orphan keys, no negative amounts, valid currencies, every fraud flag points to a real transaction), including two recall tests that fail if a planted fraud spike or burst is not flagged, then prints the fraud flag counts.
 
 ## Continuous integration
-On every push, GitHub Actions starts an empty PostgreSQL 16, generates the data with planted fraud, loads bronze and runs the full pipeline with its reconciliation checks and nine data tests (`.github/workflows/ci.yml`). The build is green only if every check passes. The test database lives only inside the CI run, so no password is stored in the repository.
+On every push, GitHub Actions starts an empty PostgreSQL 16, generates the data with planted fraud, loads bronze and runs the full pipeline with its reconciliation checks and eleven data tests (`.github/workflows/ci.yml`). The build is green only if every check passes. The test database lives only inside the CI run, so no password is stored in the repository.
 
 ## Orchestration (Airflow)
 The DAG `bank_sql_pipeline` (`airflow/dags/bank_sql_pipeline.py`) runs daily and has two tasks:
