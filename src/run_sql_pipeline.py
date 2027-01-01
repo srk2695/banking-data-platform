@@ -41,6 +41,15 @@ TESTS = [
     ("fraud_flags: every flag points to a real transaction",
      "SELECT COUNT(*) FROM gold.fraud_flags ff "
      "LEFT JOIN gold.fact_transactions f ON f.txn_key = ff.txn_key WHERE f.txn_key IS NULL"),
+    ("fraud_rules: every planted AMOUNT_SPIKE transaction is flagged",
+     "SELECT COUNT(*) FROM eval.fraud_truth t WHERE t.pattern = 'AMOUNT_SPIKE' "
+     "AND NOT EXISTS (SELECT 1 FROM gold.fraud_flags ff "
+     "WHERE ff.transaction_id = t.transaction_id AND ff.rule_name = 'AMOUNT_SPIKE')"),
+    ("fraud_rules: every planted VELOCITY_BURST account has at least one flag",
+     "SELECT COUNT(*) FROM (SELECT account_id FROM eval.fraud_truth "
+     "WHERE pattern = 'VELOCITY_BURST' GROUP BY account_id "
+     "HAVING COUNT(*) FILTER (WHERE transaction_id IN "
+     "(SELECT transaction_id FROM gold.fraud_flags WHERE rule_name = 'VELOCITY')) = 0) missed"),  
 ]
 
 
